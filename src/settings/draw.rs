@@ -272,6 +272,9 @@ fn decode_qr_png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 /// --preview-settings [输出目录] [--scroll=N]：把每一页离屏渲染成 BMP（仅调试用）。
 /// --scroll=N 模拟内容滚动 N 像素（验证滚动裁剪用）。
 pub fn preview_pages() {
+    // 预览分支在主窗口创建之前返回，主线程 COM 尚未初始化；WIC 解码二维码依赖 COM。
+    // 真实运行时 main 已做 OleInitialize，这里只为离屏预览补齐同样的环境。
+    let com_ready = unsafe { windows::Win32::System::Ole::OleInitialize(None).is_ok() };
     crate::app::install_preview_app(false);
     let out = std::env::args().nth(2).unwrap_or_else(|| "preview-settings".to_string());
     let scroll: f32 = std::env::args()
@@ -313,6 +316,9 @@ pub fn preview_pages() {
         unsafe {
             crate::app::dump_bmp(memdc, w, h, &format!("{out}/page{i}.bmp"));
         }
+    }
+    if com_ready {
+        unsafe { windows::Win32::System::Ole::OleUninitialize() };
     }
 }
 
