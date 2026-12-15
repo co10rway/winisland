@@ -452,6 +452,9 @@ fn pages() -> Vec<Page> {
                 Row::hero(),
                 Row::action(0, "配置文件", "%APPDATA%\\WinIsland\\config.json", vec![("打开配置文件", 0, false, 132.0)]),
                 Row::action(1, "数据目录", "日程、待办、剪贴板、打字统计都在这里", vec![("打开数据目录", 1, false, 132.0)]),
+                Row::action(2, "支持作者", "请作者喝一杯咖啡 · 微信 / 支付宝收款码", vec![("请作者喝咖啡", 2, true, 132.0)]),
+                Row::action(3, "优化建议", "扫码到小红书找到作者，在作品下方留言", vec![("小红书二维码", 3, false, 132.0)]),
+                Row::note("支持完全自愿，不影响任何功能；二维码仅用于自愿打赏与产品反馈。"),
                 Row::note("源码开源，全程可审计。任何功能都不发起数据上传。"),
             ],
         },
@@ -509,8 +512,18 @@ enum HitId {
     /// 时间选择面板确定 / 取消
     TimeOk,
     TimeCancel,
+    /// 关于页二维码弹层：点遮罩空白 / 点「关闭」按钮
+    QrBackdrop,
+    QrClose,
     Min,
     Close,
+}
+
+/// 关于页二维码弹层：支持作者（微信 / 支付宝）或优化建议（小红书）
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QrKind {
+    Support,
+    Xhs,
 }
 
 impl HitId {
@@ -543,6 +556,8 @@ thread_local! {
     static TIME_VALS: RefCell<Vec<((usize, i32), String)>> = const { RefCell::new(Vec::new()) };
     /// 当前打开的时间选择器字段（page, slot），None 表示未打开
     static TIME_PICK: Cell<Option<(usize, i32)>> = const { Cell::new(None) };
+    /// 当前打开的二维码弹层（关于页），None 表示未打开
+    static QR_PICK: Cell<Option<QrKind>> = const { Cell::new(None) };
     /// 选择器里正在调整的时 / 分
     static TIME_H: Cell<u32> = const { Cell::new(9) };
     static TIME_M: Cell<u32> = const { Cell::new(0) };
@@ -1138,6 +1153,7 @@ unsafe fn place_edits(page: usize) {
 unsafe fn show_page(hwnd: HWND, page: usize) {
     PAGE.with(|c| c.set(page));
     SCROLL.with(|c| c.set(0.0));
+    QR_PICK.with(|c| c.set(None));
     EDITS.with(|c| {
         for (p, _, h) in c.borrow().iter() {
             let _ = ShowWindow(HWND(*h as *mut core::ffi::c_void), if *p == page { SW_SHOW } else { SW_HIDE });
@@ -1387,6 +1403,8 @@ fn on_click(hwnd: HWND, id: HitId) {
                 }
                 (10, 0) => crate::app::open_config_file(),
                 (10, 1) => crate::app::open_data_dir(),
+                (10, 2) => QR_PICK.with(|c| c.set(Some(QrKind::Support))),
+                (10, 3) => QR_PICK.with(|c| c.set(Some(QrKind::Xhs))),
                 _ => {}
             }
             invalidate(hwnd);
@@ -1476,6 +1494,10 @@ fn on_click(hwnd: HWND, id: HitId) {
             TIME_EDIT.with(|c| c.set(None));
             invalidate(hwnd);
         }
+        HitId::QrBackdrop | HitId::QrClose => {
+            QR_PICK.with(|c| c.set(None));
+            invalidate(hwnd);
+        }
         HitId::Weekday(i) => {
             crate::app::with_cfg(|c| {
                 let mut w = c.salary.weekdays_view();
@@ -1505,6 +1527,9 @@ fn on_click(hwnd: HWND, id: HitId) {
 
 fn hide_and_restore(hwnd: HWND) {
     apply_all(); // 关闭窗口时兜底提交所有页输入，避免用户改了没点同步就丢失
+    TIME_PICK.with(|c| c.set(None));
+    TIME_EDIT.with(|c| c.set(None));
+    QR_PICK.with(|c| c.set(None));
     unsafe {
         let _ = ShowWindow(hwnd, SW_HIDE);
     }
@@ -1610,8 +1635,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         0x020A => {
-            // 时间选择面板打开时不滚动背景
-            if TIME_PICK.with(|c| c.get()).is_some() {
+            // 时间选择面板 / 二维码弹层打开时不滚动背景
+            if TIME_PICK.with(|c| c.get()).is_some() || QR_PICK.with(|c| c.get()).is_some() {
                 return LRESULT(0);
             }
             // WM_MOUSEWHEEL：滚动右侧配置区（原生输入框跟随移动）
@@ -1706,6 +1731,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             const VK_RETURN: usize = 0x0D;
             const VK_UP: usize = 0x26;
             const VK_DOWN: usize = 0x28;
+            // 二维码弹层打开时：Esc 只关弹层（不再继续关设置窗口）
+            if QR_PICK.with(|c| c.get()).is_some() {
+                if wparam.0 == 0x1B {
+                    QR_PICK.with(|c| c.set(None));
+                    invalidate(hwnd);
+                }
+                return LRESULT(0);
+            }
             // 时间选择面板打开时的键盘操作
             if TIME_PICK.with(|c| c.get()).is_some() {
                 if wparam.0 == 0x1B {

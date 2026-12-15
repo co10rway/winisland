@@ -3,6 +3,25 @@
 
 use super::*;
 
+use windows::core::Interface;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapSource, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+
+// 关于页二维码（已裁成方形并缩放到 480×480，直接嵌进 exe，不依赖外部文件）
+const QR_WECHAT: &[u8] = include_bytes!("../../assets/pay_wechat.png");
+const QR_ALIPAY: &[u8] = include_bytes!("../../assets/pay_alipay.png");
+const QR_XHS: &[u8] = include_bytes!("../../assets/xhs_qr.png");
+
+std::thread_local! {
+    /// 解码后的二维码 BGRA 像素缓存：0=微信 1=支付宝 2=小红书
+    static QR_PIX: std::cell::RefCell<[Option<(Vec<u8>, u32, u32)>; 3]> =
+        const { std::cell::RefCell::new([None, None, None]) };
+}
+
 // ───────────────────────── 绘制 ─────────────────────────
 
 pub(crate) fn draw_all(cv: &mut Canvas, w: f32, h: f32, page: usize, hover: HitId, hits: &mut Vec<Hit>) {
@@ -14,6 +33,7 @@ pub(crate) fn draw_all(cv: &mut Canvas, w: f32, h: f32, page: usize, hover: HitI
     }
     draw_footer(cv, w, h, hover, hits);
     draw_time_picker(cv, w, h, hover, hits);
+    draw_qr_popup(cv, w, h, hover, hits);
 }
 
 /// 自绘时间选择浮层：半透明遮罩 + 居中卡片 + 时/分步进 + 确定/取消
@@ -103,6 +123,152 @@ fn draw_time_col(cv: &mut Canvas, x: f32, y: f32, w: f32, val: u32, unit: &str, 
     push_hit(hits, down, x, dy, w, ah);
 }
 
+/// 关于页二维码弹层：支持作者（微信 / 支付宝并排）或优化建议（小红书）。
+/// 遮罩点击关闭；卡片内部拦截点击（不误关）；底部「关闭」按钮。
+fn draw_qr_popup(cv: &mut Canvas, w: f32, h: f32, hover: HitId, hits: &mut Vec<Hit>) {
+    let Some(kind) = QR_PICK.with(|c| c.get()) else { return };
+    // 遮罩
+    cv.rrect(0.0, 0.0, w, h, 0.0, 0x000000, 0.55);
+    push_hit(hits, HitId::QrBackdrop, 0.0, 0.0, w, h);
+
+    match kind {
+        QrKind::Support => {
+            let pw = s(568.0);
+            let ph = s(448.0);
+            let px = (w - pw) / 2.0;
+            let py = (h - ph) / 2.0;
+            draw_popup_card(cv, px, py, pw, ph, hits);
+
+            cv.text_c(px, py + s(20.0), pw, s(28.0), "请作者喝一杯咖啡", 17.0, W_SEMI, TXT, 1.0);
+            cv.text_c(px, py + s(50.0), pw, s(18.0), "如果这个工具帮到了你，欢迎扫码支持作者", 10.5, W_NORMAL, TXT3, 0.95);
+
+            let tile = s(212.0);
+            let gap = s(28.0);
+            let tx0 = px + (pw - tile * 2.0 - gap) / 2.0;
+            let ty = py + s(84.0);
+            draw_qr_tile(cv, tx0, ty, tile, 0);
+            draw_qr_tile(cv, tx0 + tile + gap, ty, tile, 1);
+
+            // 标签：彩色圆点 + 支付方式 + 扫码提示
+            let labels = [
+                ("微信支付", "打开微信扫一扫", 0x22C55E),
+                ("支付宝", "打开支付宝扫一扫", 0x3B82F6),
+            ];
+            for (i, (name, hint, dot)) in labels.iter().enumerate() {
+                let center = tx0 + i as f32 * (tile + gap) + tile / 2.0;
+                let lw = tw(name, 12.0) + s(14.0);
+                let lx = center - lw / 2.0;
+                cv.circle(lx + s(3.0), ty + tile + s(25.0), s(3.0), *dot, 1.0);
+                cv.text1(lx + s(12.0), ty + tile + s(14.0), lw, s(22.0), name, 12.0, W_MED, TXT, 1.0);
+                cv.text_c(center - s(120.0), ty + tile + s(39.0), s(240.0), s(18.0), hint, 10.0, W_NORMAL, TXT3, 0.9);
+            }
+
+            let bw = s(128.0);
+            let bh = s(38.0);
+            let bx = px + (pw - bw) / 2.0;
+            let by = py + ph - s(56.0);
+            draw_button(cv, bx, by, bw, bh, "关闭", false, hover == HitId::QrClose, 1.0);
+            push_hit(hits, HitId::QrClose, bx, by, bw, bh);
+        }
+        QrKind::Xhs => {
+            let pw = s(396.0);
+            let ph = s(500.0);
+            let px = (w - pw) / 2.0;
+            let py = (h - ph) / 2.0;
+            draw_popup_card(cv, px, py, pw, ph, hits);
+
+            cv.text_c(px, py + s(20.0), pw, s(28.0), "优化建议", 17.0, W_SEMI, TXT, 1.0);
+            cv.text_c(px, py + s(50.0), pw, s(18.0), "扫码到小红书找到作者，在作品下方留言", 10.5, W_NORMAL, TXT3, 0.95);
+
+            let tile = s(248.0);
+            let tx = px + (pw - tile) / 2.0;
+            let ty = py + s(86.0);
+            draw_qr_tile(cv, tx, ty, tile, 2);
+
+            cv.text_c(px, ty + tile + s(14.0), pw, s(24.0), "地球切片", 14.0, W_SEMI, TXT, 1.0);
+            cv.text_c(px, ty + tile + s(40.0), pw, s(18.0), "小红书号：1854293074", 10.5, W_NORMAL, TXT2, 0.95);
+            cv.text_c(px, ty + tile + s(60.0), pw, s(16.0), "打开小红书 → 扫一扫 · 在作品下方留言", 10.0, W_NORMAL, TXT3, 0.85);
+
+            let bw = s(128.0);
+            let bh = s(38.0);
+            let bx = px + (pw - bw) / 2.0;
+            let by = py + ph - s(56.0);
+            draw_button(cv, bx, by, bw, bh, "关闭", false, hover == HitId::QrClose, 1.0);
+            push_hit(hits, HitId::QrClose, bx, by, bw, bh);
+        }
+    }
+}
+
+/// 弹层卡片底：圆角深色底 + 描边 + 卡片内命中拦截（点击卡片内部不会关弹层）
+fn draw_popup_card(cv: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32, hits: &mut Vec<Hit>) {
+    // 柔和投影
+    cv.rrect(px - s(6.0), py + s(8.0), pw + s(12.0), ph + s(6.0), s(24.0), 0x000000, 0.22);
+    cv.rrect(px, py, pw, ph, s(18.0), 0x1C1C23, 1.0);
+    cv.rrect_stroke(px + 0.5, py + 0.5, pw - 1.0, ph - 1.0, s(18.0), 0x3A3A48, 1.0, s(1.0));
+    push_hit(hits, HitId::None, px, py, pw, ph);
+}
+
+/// 白底圆角二维码卡片 + 内嵌二维码位图。idx: 0=微信 1=支付宝 2=小红书
+fn draw_qr_tile(cv: &mut Canvas, x: f32, y: f32, tile: f32, idx: usize) {
+    cv.rrect(x, y, tile, tile, s(14.0), 0xFFFFFF, 1.0);
+    let pad = s(14.0);
+    let qx = x + pad;
+    let qy = y + pad;
+    let qs = tile - pad * 2.0;
+    QR_PIX.with(|c| {
+        let mut cache = c.borrow_mut();
+        if cache[idx].is_none() {
+            let bytes: &[u8] = match idx {
+                0 => QR_WECHAT,
+                1 => QR_ALIPAY,
+                _ => QR_XHS,
+            };
+            cache[idx] = decode_qr_png(bytes);
+        }
+        if let Some((pix, pw, ph)) = cache[idx].as_ref() {
+            cv.draw_bitmap_bgra(qx, qy, qs, qs, pix, *pw, *ph);
+        } else {
+            cv.text_c(qx, qy + qs / 2.0 - s(10.0), qs, s(20.0), "二维码加载失败", 10.0, W_NORMAL, TXT3, 0.9);
+        }
+    });
+}
+
+/// 从内存字节（PNG）解码成预乘 BGRA 像素。QR 裁切图完全不透明，统一 alpha=255。
+fn decode_qr_png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL).ok()?;
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let mut sw = 0u32;
+        let mut sh = 0u32;
+        frame.GetSize(&mut sw, &mut sh).ok()?;
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let conv = factory.CreateFormatConverter().ok()?;
+        conv.Initialize(
+            &frame,
+            &GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )
+        .ok()?;
+        let src: IWICBitmapSource = conv.cast().ok()?;
+        let stride = sw * 4;
+        let mut pixels = vec![0u8; (stride as usize) * (sh as usize)];
+        src.CopyPixels(std::ptr::null(), stride, &mut pixels).ok()?;
+        for p in pixels.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        Some((pixels, sw, sh))
+    }
+}
+
 /// --preview-settings [输出目录] [--scroll=N]：把每一页离屏渲染成 BMP（仅调试用）。
 /// --scroll=N 模拟内容滚动 N 像素（验证滚动裁剪用）。
 pub fn preview_pages() {
@@ -129,7 +295,16 @@ pub fn preview_pages() {
     }
     let (w, h) = client_size();
     let n = pages().len();
+    // 调试：--preview-qrsupport / --preview-qrxhs 让「关于」页渲染时打开对应二维码弹层
+    let qr_preview = if std::env::args().any(|a| a == "--preview-qrsupport") {
+        Some(QrKind::Support)
+    } else if std::env::args().any(|a| a == "--preview-qrxhs") {
+        Some(QrKind::Xhs)
+    } else {
+        None
+    };
     for i in 0..n {
+        QR_PICK.with(|c| c.set(if i == 10 { qr_preview } else { None }));
         SCROLL.with(|c| c.set(scroll));
         let mut hits = Vec::new();
         let memdc = cv.draw_to_mem(w, h, BG, |cv, w, h| {

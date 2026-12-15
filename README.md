@@ -258,3 +258,13 @@ CI 在 `windows-latest` 上执行 `cargo check / clippy / build --release`，并
 ## License
 
 [MIT](LICENSE)
+
+---
+
+## 优化建议 · 小红书
+
+使用中遇到问题或有功能建议，欢迎扫码来小红书找我，在作品下方留言即可。
+
+![小红书二维码](assets/xhs_qr.png)
+
+小红书：**地球切片**（小红书号：1854293074）

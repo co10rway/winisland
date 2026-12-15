@@ -358,6 +358,33 @@ impl Canvas {
         }
     }
 
+    /// 绘制一张预乘 BGRA 位图到 (x, y, w, h)。调用方保证 pixels 为 pw*ph*4 字节、
+    /// 已预乘 alpha。每次调用上传一次位图（目前仅设置页二维码弹层用，量很小）。
+    pub fn draw_bitmap_bgra(&self, x: f32, y: f32, w: f32, h: f32, pixels: &[u8], pw: u32, ph: u32) {
+        if pw == 0 || ph == 0 || pixels.len() < (pw as usize) * (ph as usize) * 4 {
+            return;
+        }
+        unsafe {
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2DC::D2D1_PIXEL_FORMAT {
+                    format: DxgiC::DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2DC::D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            if let Ok(bmp) = self.rt.CreateBitmap(
+                D2DC::D2D_SIZE_U { width: pw, height: ph },
+                Some(pixels.as_ptr() as *const std::ffi::c_void),
+                pw * 4,
+                &props,
+            ) {
+                let dst = D2DC::D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h };
+                self.rt.DrawBitmap(&bmp, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            }
+        }
+    }
+
     /// 用模糊壁纸以圆角形状填充背景（四角完美贴合，不留矩形直角）。
     /// alpha 用于把壁纸压暗到合适的玻璃亮度。
     pub fn rrect_blur(&self, x: f32, y: f32, w: f32, h: f32, r: f32, alpha: f32) {
