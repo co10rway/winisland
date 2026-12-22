@@ -1,5 +1,7 @@
 # WinIsland · Windows 灵动岛
 
+![访客数](https://visitor-badge.laobi.icu/badge?page_id=co10rway.winisland&left_text=visitors&left_color=%23595959&right_color=%231283c3&logo=github) ![Stars](https://img.shields.io/github/stars/co10rway/winisland?style=for-the-badge&logo=github&logoColor=white&color=yellow)
+
 一个用 Rust 编写的 Windows 桌面灵动岛插件。单一原生 exe，零运行时依赖，启动极快、占内存小。
 
 > **零收集 · 零上传 · 零通讯** —— 所有数据只存在本机，源码开源可审计。
@@ -43,6 +45,18 @@
 | 隐私优先 | 不截屏、不读窗口内容、不上传数据；打字只计数不记录键值 |
 | 高度可定制 | 模块开关、面板顺序、主题色、图标、薪资作息等全部可配置 |
 | 智能避让 | 被其它窗口压住时自动收起，不遮挡工作 |
+
+---
+
+## 项目热度
+
+<p align="center">
+  <a href="https://star-history.com/#co10rway/winisland&Date">
+    <img src="https://api.star-history.com/svg?repos=co10rway/winisland&type=Date&theme=dark" alt="WinIsland Star 历史" width="640">
+  </a>
+</p>
+
+> 访客数与 Star 曲线由第三方服务渲染（visitor-badge / star-history）；它们只统计本 README 页面的访问和仓库 Star，与程序本体的「零上传」无关。
 
 ---
 
